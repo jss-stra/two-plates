@@ -455,6 +455,7 @@ export function rollOverPastWeek(state, now = new Date()) {
   if (next?.weekOf === weekOf && next.slots?.length) {
     // Next week's menu was already planned (and maybe shopped for): it becomes this week's.
     state.plan = { weekOf, slots: next.slots, cooked: {}, carry: {}, startedAt: now.getTime(), finalizedAt: next.finalizedAt || 0 };
+    if (next.mix) Object.assign(state.rules, next.mix);
     state.checked = next.checked || {};
     state.bought = next.bought || {};
   } else {
@@ -526,4 +527,56 @@ export function swapNextDay(state, day) {
   if (!pick) return null;
   state.nextPlan.slots = state.nextPlan.slots.map((x, j) => (j === i ? { id: pick.id, locked: false, day } : x));
   return pick;
+}
+
+// ---------- Plan next week (step by step) ----------
+// The "How many meals?" flow fills its spots one at a time. surpriseDish picks
+// one dish for an empty spot, weighted like Shuffle (ratings, variety, protein
+// density, the long-cook limit), keeping the chosen meals' chicken/veg split in
+// proportion to the Settings targets. `chosen` = ids already picked, `total` =
+// how many meals are being planned, `avoid` = ids to skip while anything else
+// fits (this week's dishes), `exclude` = ids never to pick (the dish a swap is
+// replacing). Returns a recipe, or null when nothing eligible is left.
+export function surpriseDish(state, { chosen = [], total = 7, avoid = [], exclude = [] } = {}) {
+  const { rules } = state;
+  const picked = chosen.map((id) => dishById(state, id)).filter(Boolean);
+  const target = targetDishes(rules);
+  const wantVeg = target ? Math.round((total * rules.vegDishes) / target) : Math.round(total / 2);
+  const wantChicken = total - wantVeg;
+  const haveVeg = picked.filter((r) => kindOf(r, rules.eggsCountAsVeg) === 'veg').length;
+  const haveChicken = picked.filter((r) => r.diet === 'nonveg').length;
+  const vegFirst = wantVeg - haveVeg > wantChicken - haveChicken;
+  const veg = kindFilter('veg', rules);
+  const chicken = kindFilter('chicken', rules);
+  const needIndianVeg = Math.min(rules.indianVeg || 0, wantVeg) > picked.filter((r) => isIndianVeg(r, rules)).length;
+  const vegFilters = needIndianVeg ? [(r) => isIndianVeg(r, rules), veg] : [veg];
+  const filters = vegFirst ? [...vegFilters, chicken, () => true] : [chicken, ...vegFilters, () => true];
+  const longLeft = rules.longPerWeek - picked.filter((r) => r.time > rules.maxTime).length;
+  const hide = (ids) => ({ ...state, hidden: [...state.hidden, ...exclude, ...ids] });
+  return pickOne(hide(avoid), picked, filters, longLeft) || pickOne(hide([]), picked, filters, longLeft);
+}
+
+// Puts the chosen dishes on days of the week starting `weekOf`, locked (the
+// menu is decided). A dish that already had a day keeps it where it can.
+export function lockedSlots(state, weekOf, ids, previous = []) {
+  const slots = ids.filter(Boolean).map((id) => {
+    const old = previous.find((x) => x.id === id);
+    return old ? { ...old, locked: true } : { id, locked: true };
+  });
+  const shadow = { ...state, plan: { ...state.plan, weekOf, slots } };
+  return arrangeDays(shadow, slots);
+}
+
+// The chicken/veg counts that match a chosen menu. Saved as the planner
+// targets when that menu becomes the week's plan, so the app doesn't top the
+// week back up to the old count (a 5-meal week stays 5).
+export function mixOf(state, slots) {
+  const mix = { chickenDishes: 0, vegDishes: 0 };
+  for (const x of slots) {
+    const r = dishById(state, x.id);
+    const k = r ? slotKind(x, r, state.rules) : null;
+    if (k === 'chicken') mix.chickenDishes++;
+    if (k === 'veg') mix.vegDishes++;
+  }
+  return mix;
 }

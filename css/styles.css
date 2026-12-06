@@ -620,3 +620,49 @@ label.btn.busy { opacity: .6; pointer-events: none; }
 .other-dishes { margin-top: 8px; }
 .other-dishes summary { cursor: pointer; padding: 6px 0; }
 .details-card .log-block { margin-top: 4px; }
+
+/* ---------- Plan next week, step by step ---------- */
+.plan-cta { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.plan-cta .btnrow { display: flex; gap: 8px; align-items: center; }
+.plan-cta.set b { color: var(--ok); display: inline-flex; align-items: center; gap: 6px; }
+.wiz { display: flex; flex-direction: column; gap: 18px; padding-top: 4px; }
+.wiz-back { align-self: flex-start; font-size: .95rem; padding: 6px 0; }
+.wiz-head { display: flex; flex-direction: column; gap: 8px; }
+.wiz-head p { margin: 0; }
+.wiz-kicker { font-size: .78rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+.wiz-title { margin: 0; font-size: 2rem; line-height: 1.15; font-weight: 800; letter-spacing: -.02em; }
+.wiz-title.small { font-size: 1.6rem; }
+.wiz-stepper { display: flex; align-items: center; justify-content: center; gap: 28px; padding: 18px 0 6px; }
+.wiz-round { width: 64px; height: 64px; border-radius: 50%; border: 1px solid var(--line); background: var(--card); color: var(--ink); display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.wiz-round .icon { width: 26px; height: 26px; }
+.wiz-round:disabled { opacity: .35; cursor: default; }
+.wiz-count { font-size: 6rem; font-weight: 800; line-height: 1; min-width: 80px; text-align: center; letter-spacing: -.04em; }
+.wiz-chips { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.wiz-chip { height: 48px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font-size: 1.05rem; font-weight: 700; cursor: pointer; }
+.wiz-chip.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.btn.wiz-go { min-height: 54px; font-size: 1.05rem; font-weight: 700; border-radius: 16px; }
+.btn.wiz-go:disabled { background: var(--soft); border-color: var(--soft); color: var(--muted); opacity: 1; }
+.wiz-progress-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: -6px; }
+.wiz-bar { height: 6px; border-radius: 999px; background: var(--soft); overflow: hidden; margin-top: -8px; }
+.wiz-bar span { display: block; height: 100%; border-radius: 999px; background: var(--accent); transition: width .2s; }
+.wiz-slots { display: flex; flex-direction: column; gap: 10px; }
+.wiz-slot { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.wiz-label { font-size: .75rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.wiz-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.wiz-two .btn { min-height: 48px; font-weight: 700; justify-content: center; }
+.wiz-two.big .btn { min-height: 88px; flex-direction: column; gap: 8px; font-size: 1.05rem; border-radius: 16px; }
+.wiz-two.big .btn .icon { width: 24px; height: 24px; }
+.btn.wiz-surprise { background: var(--accent-soft); border-color: var(--accent-soft); color: var(--accent); }
+.wiz-dish { display: flex; align-items: center; gap: 8px; }
+.wiz-dish-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.wiz-dish-text b { font-size: 1rem; line-height: 1.3; }
+.wiz-lockbar { position: sticky; bottom: calc(62px + env(safe-area-inset-bottom)); background: var(--bg); padding: 10px 0 4px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; text-align: center; }
+.wiz-lockbar p { margin: 0; }
+.wiz-tick { width: 52px; height: 52px; border-radius: 50%; background: var(--ok-soft); color: var(--ok); display: flex; align-items: center; justify-content: center; }
+.wiz-tick .icon { width: 26px; height: 26px; }
+.wiz-list { padding: 4px 14px; margin: 0; }
+.wiz-row { display: flex; align-items: center; gap: 10px; padding: 11px 0; }
+.wiz-row + .wiz-row { border-top: 1px solid var(--line); }
+.wiz-day { width: 52px; flex: none; font-size: .8rem; color: var(--muted); font-weight: 600; }
+.wiz-row-name { flex: 1; min-width: 0; font-weight: 600; }
+.wiz-change { align-self: center; font-size: .95rem; }

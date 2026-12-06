@@ -2,7 +2,7 @@ import { renderPrep, setupPrepEvents } from './prep.js';
 import { renderExtrasCard, renderPartiesCard, setupGroceryEvents } from './grocery-ui.js';
 import { RECIPES, RECIPE_BY_ID, GROUPS, INGREDIENTS, DIET_LABEL, PROTEIN_LABEL, youtubeUrl, isVeg, kindOf, DATA_ERRORS, exclusionHits, ALLERGEN_CATS, DISPLAY_GROUPS, displayKind } from './data.js';
 import { getState, update, onChange, defaultState, replaceState } from './state.js';
-import { generateSlots, slotKind, planRecipes, alternatives, randomSwap, removeSlot, mealFor, perMealGoal, dailyEstimate, weekStart, ratingOf, targetDishes, localISO, weekRelation, weekRangeLabel, arrangeDays, rollOverPastWeek, currentWeekStart, plannedOnDay, nextWeekStart, isShopWindow, asNextWeek, planNextWeek, ensureNextPlan, swapNextDay, WEEK_DAYS, dayISO, isWeekendISO, weekendMisses, cookFrom } from './planner.js';
+import { generateSlots, slotKind, planRecipes, alternatives, randomSwap, removeSlot, mealFor, perMealGoal, dailyEstimate, weekStart, ratingOf, targetDishes, localISO, weekRelation, weekRangeLabel, arrangeDays, rollOverPastWeek, currentWeekStart, plannedOnDay, nextWeekStart, isShopWindow, asNextWeek, planNextWeek, ensureNextPlan, swapNextDay, surpriseDish, lockedSlots, mixOf, WEEK_DAYS, dayISO, isWeekendISO, weekendMisses, cookFrom } from './planner.js';
 import { renderLog, shiftDay, shiftMonth, applyQuickMeal, plannedValue } from './log.js';
 import { buildGrocery, weeklyNoteText, scaleFactor, formatQty, qtyText } from './grocery.js';
 import { exportExcel } from './export.js';
@@ -54,6 +54,9 @@ const ui = {
   calDay: null, // Week tab calendar: the selected date (null = today)
   gweek: null, // groceries: 'this' | 'next' week's list; null = next week's on Fri-Sun when it's planned
   noteSlot: null, // week slot index whose note sheet is open
+  wiz: null, // Plan next week flow: { step, count, ids } while it's open (see renderWizard)
+  wizSearch: null, // { i, query, filter } while that flow's search sheet is open
+  prepWeek: null, // 'next' when the prep plan is for next week's locked menu
   showAll: false, // recipes: show every match instead of the first page
   xq: { allergies: '', dislikes: '' }, // settings: ingredient search text for exclusions
 };
@@ -192,7 +195,7 @@ function renderNextWeek(s) {
   if (!n) {
     return `<section class="card next-week"><h2>Next week <span class="muted">· ${range}</span></h2>
       <p class="fine">Next week’s menu is suggested here on Friday, in time for Friday or Saturday shopping.</p>
-      <button class="btn" data-act="plan-next">${icon('list')} Plan next week now</button></section>`;
+      <button class="btn" data-act="wiz-open">${icon('list')} Plan next week now</button></section>`;
   }
   const final = !!n.finalizedAt;
   const rows = [...Array(WEEK_DAYS).keys()].map((d) => {
@@ -211,9 +214,216 @@ function renderNextWeek(s) {
     ${rows}
     <div class="btnrow">
       <button class="btn primary" data-act="next-shop">${icon('cart')} Shop for next week</button>
-      ${final ? '<button class="link" data-act="next-unfinalize">Edit next week</button>' : `<button class="btn small" data-act="next-shuffle">${icon('shuffle')} Shuffle</button>`}
+      ${final ? '<button class="link" data-act="wiz-edit">Change the menu</button>' : `<button class="btn small" data-act="next-shuffle">${icon('shuffle')} Shuffle</button><button class="link" data-act="wiz-open">Pick it myself</button>`}
     </div>
   </section>`;
+}
+
+// ---------- Plan next week, step by step ----------
+// How many meals -> pick the food for each (Surprise me, or search) -> lock.
+// Locking saves the menu as next week's (finalized), so its grocery list and
+// prep plan are built from exactly these dishes. The draft lives in ui.wiz
+// until it's locked: { step: 'count'|'pick'|'done', count, ids: [id|null] }.
+// When the plan itself is already next week's (after "Finish week") the flow
+// edits that plan instead of the separate next-week menu.
+function wizTarget(s) {
+  const nw = nextWeekStart(s.rules.startDay ?? 0);
+  if (s.plan.weekOf && s.plan.weekOf >= nw) return { target: 'plan', weekOf: s.plan.weekOf, slots: s.plan.slots, finalizedAt: s.plan.finalizedAt || 0 };
+  const n = s.nextPlan?.weekOf === nw ? s.nextPlan : null;
+  return { target: 'next', weekOf: nw, slots: n?.slots || [], finalizedAt: n?.finalizedAt || 0 };
+}
+const byDayIds = (slots) => [...slots].sort((a, b) => (a.day ?? 99) - (b.day ?? 99)).map((x) => x.id);
+const mealsWord = (n) => `${n} meal${n === 1 ? '' : 's'}`;
+const proteinText = (r) => (r.protein != null ? `${r.protein} g protein` : 'protein unknown');
+const dishMeta = (r) => [r.cuisine, r.time ? `${r.time} min` : '', proteinText(r)].filter(Boolean).map(esc).join(' · ');
+
+function openWizard({ edit = false } = {}) {
+  const t = wizTarget(getState());
+  if (t.finalizedAt && t.slots.length) {
+    const ids = byDayIds(t.slots);
+    ui.wiz = { step: edit ? 'pick' : 'done', count: ids.length, ids };
+  } else if (!ui.wiz) {
+    ui.wiz = { step: 'count', count: 5, ids: [null, null, null, null, null] };
+  } else if (ui.wiz.step === 'done') {
+    ui.wiz.step = 'pick';
+  }
+  window.scrollTo(0, 0);
+  render();
+}
+
+function wizResize(n) {
+  const w = ui.wiz;
+  w.count = Math.max(1, Math.min(WEEK_DAYS, n));
+  const ids = w.ids.slice(0, w.count);
+  while (ids.length < w.count) ids.push(null);
+  w.ids = ids;
+}
+
+// Ids to steer away from: this week's dishes, so next week differs.
+const wizAvoid = (s) => (wizTarget(s).target === 'next' ? s.plan.slots.map((x) => x.id) : []);
+
+function wizSurprise(i) {
+  const s = getState();
+  const w = ui.wiz;
+  const current = w.ids[i];
+  const r = surpriseDish(s, { chosen: w.ids.filter((id, j) => id && j !== i), total: w.count, avoid: wizAvoid(s), exclude: current ? [current] : [] });
+  if (!r) { toast('Nothing else fits your settings - try Search'); return; }
+  w.ids[i] = r.id;
+  render();
+}
+
+function wizFillAll() {
+  const s = getState();
+  const w = ui.wiz;
+  for (let i = 0; i < w.ids.length; i++) {
+    if (w.ids[i]) continue;
+    const r = surpriseDish(s, { chosen: w.ids.filter(Boolean), total: w.count, avoid: wizAvoid(s) });
+    if (r) w.ids[i] = r.id;
+  }
+  if (w.ids.some((id) => !id)) toast('Not enough dishes fit your settings - pick the rest with Search');
+  render();
+}
+
+function wizLock() {
+  const w = ui.wiz;
+  if (!w || w.ids.some((id) => !id)) return;
+  const t = wizTarget(getState());
+  update((d) => {
+    if (t.target === 'plan') {
+      d.plan.slots = lockedSlots(d, d.plan.weekOf, w.ids, d.plan.slots);
+      d.plan.finalizedAt = Date.now();
+      Object.assign(d.rules, mixOf(d, d.plan.slots));
+    } else {
+      const prev = d.nextPlan?.weekOf === t.weekOf ? d.nextPlan : null;
+      const slots = lockedSlots(d, t.weekOf, w.ids, prev?.slots || []);
+      d.nextPlan = { weekOf: t.weekOf, slots, finalizedAt: Date.now(), mix: mixOf(d, slots),
+        checked: prev?.checked || {}, bought: prev?.bought || {} };
+    }
+  });
+  flushSync().catch(() => {});
+  w.step = 'done';
+  window.scrollTo(0, 0);
+  render();
+}
+
+function renderWizard(s) {
+  const w = ui.wiz;
+  const t = wizTarget(s);
+  if (w.step === 'done' && !t.finalizedAt) w.step = 'pick';
+  const isNext = t.target === 'next' || weekRelation(t.weekOf, s.rules.startDay ?? 0) === 'next';
+  const kicker = `<div class="wiz-kicker">${isNext ? 'Next week' : 'Week'} · ${esc(weekRangeLabel(t.weekOf))}</div>`;
+  const close = `<button class="link wiz-back" data-act="wiz-close">‹ Week</button>`;
+  if (w.step === 'count') {
+    return `<section class="wiz">
+      ${close}
+      <div class="wiz-head">${kicker}
+        <h1 class="wiz-title">How many meals do you want to plan?</h1>
+        <p class="muted">You’ll pick the food for each one next.</p></div>
+      <div class="wiz-stepper">
+        <button class="wiz-round" data-act="wiz-step" data-d="-1" ${w.count <= 1 ? 'disabled' : ''} aria-label="Fewer meals">${icon('minus')}</button>
+        <b class="wiz-count" aria-live="polite">${w.count}</b>
+        <button class="wiz-round" data-act="wiz-step" data-d="1" ${w.count >= WEEK_DAYS ? 'disabled' : ''} aria-label="More meals">${icon('plus')}</button>
+      </div>
+      <div class="wiz-chips">${[3, 4, 5, 6, 7].map((n) => `<button class="wiz-chip ${n === w.count ? 'on' : ''}" data-act="wiz-n" data-n="${n}" aria-pressed="${n === w.count}">${n}</button>`).join('')}</div>
+      <button class="btn primary wide wiz-go" data-act="wiz-start">Plan ${mealsWord(w.count)}</button>
+    </section>`;
+  }
+  if (w.step === 'pick') {
+    const filled = w.ids.filter(Boolean).length;
+    const ready = filled === w.count;
+    const cards = w.ids.map((id, i) => {
+      const r = id && dishById(s, id);
+      const head = `<div class="wiz-label">Food ${i + 1}</div>`;
+      if (!r) {
+        return `<div class="wiz-slot">${head}<div class="wiz-two">
+          <button class="btn wiz-surprise" data-act="wiz-surprise" data-i="${i}">${icon('shuffle')} Surprise me</button>
+          <button class="btn" data-act="wiz-search" data-i="${i}">${icon('search')} Search</button></div></div>`;
+      }
+      return `<div class="wiz-slot">${head}<div class="wiz-dish">
+        <div class="wiz-dish-text"><b>${esc(r.name)}</b><span class="fine">${dietDot(r)} ${dishMeta(r)}</span></div>
+        <button class="act icon-only" data-act="wiz-surprise" data-i="${i}" aria-label="Swap ${esc(r.name)} for another dish">${icon('shuffle')}</button>
+        <button class="act icon-only" data-act="wiz-clear" data-i="${i}" aria-label="Clear food ${i + 1}">${icon('x')}</button>
+      </div></div>`;
+    }).join('');
+    return `<section class="wiz">
+      <button class="link wiz-back" data-act="wiz-count">‹ ${mealsWord(w.count)}</button>
+      <div class="wiz-head">${kicker}<h1 class="wiz-title small">Pick your food</h1></div>
+      <div class="wiz-progress-row"><span class="muted">${filled} of ${w.count} chosen</span>
+        ${ready ? '' : `<button class="btn small" data-act="wiz-fill">${icon('shuffle')} Surprise me for the rest</button>`}</div>
+      <div class="wiz-bar"><span style="width:${Math.round((filled / w.count) * 100)}%"></span></div>
+      <div class="wiz-slots">${cards}</div>
+      <div class="wiz-lockbar">
+        <button class="btn primary wide wiz-go" data-act="wiz-lock" ${ready ? '' : 'disabled'}>${icon('lock')} Lock menu</button>
+        <p class="fine">${ready ? 'Locks the menu and builds groceries + prep' : `Choose ${w.count - filled} more to lock the menu`}</p>
+      </div>
+    </section>`;
+  }
+  const slots = [...t.slots].sort((a, b) => (a.day ?? 99) - (b.day ?? 99));
+  const rows = slots.map((x) => {
+    const r = dishById(s, x.id);
+    if (!r) return '';
+    const day = Number.isInteger(x.day) ? new Date(`${dayISO(t.weekOf, x.day)}T12:00:00`) : null;
+    return `<div class="wiz-row"><span class="wiz-day">${day ? `${day.toLocaleDateString('en-AU', { weekday: 'short' })} ${day.getDate()}` : ''}</span>
+      <span class="wiz-row-name">${dietDot(r)} ${esc(r.name)}</span><span class="fine">${r.protein != null ? `${r.protein} g` : ''}</span></div>`;
+  }).join('');
+  return `<section class="wiz">
+    ${close}
+    <div class="wiz-head"><div class="wiz-tick">${icon('check')}</div>${kicker}
+      <h1 class="wiz-title small">${isNext ? 'Next week is set' : 'Your menu is set'}</h1>
+      <p class="muted">${mealsWord(slots.length)}, locked. Groceries and prep are built from exactly these. Each is that day’s dinner, and the leftovers are the next day’s lunch.</p></div>
+    <div class="card wiz-list">${rows}</div>
+    <div class="wiz-two big">
+      <button class="btn primary" data-act="wiz-shop">${icon('cart')} Groceries</button>
+      <button class="btn" data-act="wiz-prep">${icon('clock')} Prep plan</button>
+    </div>
+    <button class="link wiz-change" data-act="wiz-edit">Change the menu</button>
+  </section>`;
+}
+
+// The Week tab's way in: a short card at the top.
+function renderPlanCta(s) {
+  const t = wizTarget(s);
+  const range = esc(weekRangeLabel(t.weekOf));
+  if (t.finalizedAt && t.slots.length) {
+    return `<section class="card plan-cta set"><div><b>${icon('check', 'sm')} Next week is set</b><div class="muted">${range} · ${mealsWord(t.slots.length)}, locked</div></div>
+      <div class="btnrow"><button class="btn small primary" data-act="wiz-shop">${icon('cart')} Groceries</button><button class="btn small" data-act="wiz-open">See menu</button></div></section>`;
+  }
+  const draft = ui.wiz && ui.wiz.step !== 'done' ? ui.wiz.ids.filter(Boolean).length : 0;
+  return `<section class="card plan-cta"><div><b>Plan next week</b><div class="muted">${range} · ${draft ? `${draft} of ${ui.wiz.count} chosen so far` : 'choose how many meals, then the food'}</div></div>
+    <button class="btn primary" data-act="wiz-open">${draft ? 'Continue' : 'Start'}</button></section>`;
+}
+
+function renderWizSheet(el, s) {
+  const ws = ui.wizSearch;
+  el.hidden = false;
+  document.body.classList.add('sheet-open');
+  el.innerHTML = `<div class="backdrop" data-act="close-sheet"></div>
+  <div class="sheet" role="dialog" aria-label="Choose food ${ws.i + 1}">
+    <header><div><div class="fine">Food ${ws.i + 1}</div><h2>Search your recipes</h2></div>
+      <button class="act icon-only" data-act="close-sheet" aria-label="Close">${icon('x')}</button></header>
+    <div class="chips">${[['any', 'Anything'], ['veg', 'Veg'], ['chicken', 'Chicken & turkey']].map(([v, l]) => `<button class="chip ${ws.filter === v ? 'on' : ''}" data-act="wiz-filter" data-v="${v}">${l}</button>`).join('')}</div>
+    <div class="searchbar">${icon('search')}<input id="wq" type="search" placeholder="Dish, cuisine or ingredient" value="${esc(ws.query)}" autocomplete="off" aria-label="Search dishes"></div>
+    <div id="wiz-list" class="sheet-list"></div>
+  </div>`;
+  renderWizList(s);
+}
+
+function renderWizList(s) {
+  const el = $('#wiz-list');
+  const ws = ui.wizSearch;
+  if (!el || !ws || !ui.wiz) return;
+  const taken = ui.wiz.ids.filter(Boolean);
+  const shadow = { ...s, plan: { ...s.plan, slots: taken.map((id) => ({ id })) } };
+  const kind = ws.filter === 'veg' || ws.filter === 'chicken' ? ws.filter : null;
+  const list = alternatives(shadow, -1, { kind, query: ws.query }).slice(0, 60);
+  const q = ws.query.trim();
+  const cust = kind ? [] : customDishList(s).filter((r) => customMatches(r, q) && !taken.includes(r.id));
+  const row = (r) => `<button class="pick" data-act="wiz-choose" data-id="${r.id}">
+      <span class="rname">${dietDot(r)} ${esc(r.name)}</span>
+      <span class="badges">${ratingBadge(s, r)}</span>
+      <span class="meta">${r.custom ? 'Your dish · nutrition unknown' : dishMeta(r)}</span></button>`;
+  el.innerHTML = (list.map(row).join('') || '<p class="empty">Nothing by that name. Try another word.</p>')
+    + (cust.length ? `<div class="fine count">Your dishes</div>${cust.map(row).join('')}` : '');
 }
 
 function migrate() {
@@ -497,11 +707,13 @@ function renderWeek(s) {
       ${s.plan.finalizedAt ? '' : `<button class="btn small" data-act="add-day" data-day="${d}">${icon('plus')} Add a dish for ${wd}</button>`}</div></section>`;
   };
   if (ui.checkin) return renderCheckin(s);
+  if (ui.wiz) return renderWizard(s);
   // Name the week the plan is actually for (it's next week's after "Finish week"), with dates.
   const rel = weekRelation(s.plan.weekOf, s.rules.startDay ?? 0);
   const range = weekRangeLabel(s.plan.weekOf);
   const heading = rel === 'this' ? 'This week' : rel === 'next' ? 'Next week' : `Week of ${fmtWeek(s.plan.weekOf)}`;
-  return `${renderCalendar(s)}
+  return `${renderPlanCta(s)}
+  ${renderCalendar(s)}
   <section class="card summary">
     <div class="summary-head"><div><h2>${heading}</h2>
       <div class="muted">${range ? `${range} · ` : ''}${recipes.length} dishes · ${timeLabel}</div></div></div>
@@ -1164,6 +1376,7 @@ function renderSheet(s) {
     </div>`;
     return;
   }
+  if (ui.wizSearch && ui.wiz) { renderWizSheet(el, s); return; }
   if (!ui.sheet) { el.innerHTML = ''; el.hidden = true; document.body.classList.remove('sheet-open'); return; }
   el.hidden = false;
   document.body.classList.add('sheet-open');
@@ -1307,7 +1520,7 @@ function render() {
   const feedBtn = document.querySelector('.tabbar [data-tab="feed"]');
   if (feedBtn) feedBtn.hidden = !SHARING_ENABLED;
   if (!SHARING_ENABLED && ui.tab === 'feed') ui.tab = 'home';
-  const views = { prep: (st) => renderPrep(st, ui), home: (st) => renderHome(st, ui), week: renderWeek, today: (st) => renderLog(st, ui, icon), recipes: renderRecipes, groceries: renderGroceries, bought: (st) => renderBought(st, ui, icon), settings: renderSettings, feed: () => renderFeed() };
+  const views = { prep: (st) => renderPrep(ui.prepWeek === 'next' && st.nextPlan ? asNextWeek(st) : st, ui), home: (st) => renderHome(st, ui), week: renderWeek, today: (st) => renderLog(st, ui, icon), recipes: renderRecipes, groceries: renderGroceries, bought: (st) => renderBought(st, ui, icon), settings: renderSettings, feed: () => renderFeed() };
   const scroll = window.scrollY;
   main.innerHTML = (views[ui.tab] || renderWeek)(s);
   if (ui.tab === 'recipes') renderRecipeList(s);
@@ -1332,6 +1545,7 @@ function setTab(tab) {
   recordEvent('tab', { t: tab });
   ui.tab = tab;
   if (tab === 'groceries') ui.gsection = '';
+  if (tab !== 'prep') ui.prepWeek = null;
   store.set('twoplates.tab', tab);
   window.scrollTo(0, 0);
   render();
@@ -1485,7 +1699,7 @@ const actions = {
     renderSheet(getState());
     $('#sq')?.focus();
   },
-  'close-sheet': () => { ui.sheet = null; ui.imported = null; ui.idea = null; ui.noteSlot = null; renderSheet(getState()); },
+  'close-sheet': () => { ui.wizSearch = null; ui.sheet = null; ui.imported = null; ui.idea = null; ui.noteSlot = null; renderSheet(getState()); },
   'open-imported': (el) => { ui.imported = el.dataset.id; renderSheet(getState()); },
   'open-idea': (el) => { ui.idea = el.dataset.id; renderSheet(getState()); },
   'choose-imported': (el) => {
@@ -1711,6 +1925,28 @@ const actions = {
     toast('This week planned: Monday to Sunday');
   },
   // Next week's menu.
+  'wiz-open': () => openWizard(),
+  'wiz-edit': () => openWizard({ edit: true }),
+  'wiz-close': () => { ui.wiz = null; ui.wizSearch = null; render(); },
+  'wiz-n': (el) => { wizResize(Number(el.dataset.n)); render(); },
+  'wiz-step': (el) => { wizResize(ui.wiz.count + Number(el.dataset.d)); render(); },
+  'wiz-start': () => { ui.wiz.step = 'pick'; window.scrollTo(0, 0); render(); },
+  'wiz-count': () => { ui.wiz.step = 'count'; render(); },
+  'wiz-surprise': (el) => wizSurprise(Number(el.dataset.i)),
+  'wiz-fill': () => wizFillAll(),
+  'wiz-clear': (el) => { ui.wiz.ids[Number(el.dataset.i)] = null; render(); },
+  'wiz-search': (el) => { ui.wizSearch = { i: Number(el.dataset.i), query: '', filter: 'any' }; renderSheet(getState()); $('#wq')?.focus(); },
+  'wiz-filter': (el) => { ui.wizSearch.filter = el.dataset.v; renderSheet(getState()); },
+  'wiz-choose': (el) => { ui.wiz.ids[ui.wizSearch.i] = el.dataset.id; ui.wizSearch = null; render(); },
+  'wiz-lock': () => wizLock(),
+  'wiz-shop': () => { const t = wizTarget(getState()); ui.wiz = null; ui.gweek = t.target === 'next' ? 'next' : 'this'; ui.gsection = ''; setTab('groceries'); },
+  'wiz-prep': () => {
+    const t = wizTarget(getState());
+    ui.wiz = null;
+    ui.prepSelected = t.slots.map((x) => x.id);
+    ui.prepWeek = t.target === 'next' ? 'next' : null;
+    setTab('prep');
+  },
   'plan-next': () => { update((d) => { planNextWeek(d); }); toast('Next week planned — swap anything you like'); },
   'next-shuffle': () => update((d) => { planNextWeek(d); }),
   'next-swap': (el) => {
@@ -1914,6 +2150,7 @@ const actions = {
       if (d.nextPlan?.weekOf === nw && d.nextPlan.slots?.length) {
         // Next week's menu (and its shopping ticks) was already planned: use it.
         d.plan = { weekOf: nw, slots: d.nextPlan.slots, cooked: {}, carry: {}, startedAt: Date.now(), finalizedAt: d.nextPlan.finalizedAt || 0 };
+        if (d.nextPlan.mix) Object.assign(d.rules, d.nextPlan.mix);
         d.checked = d.nextPlan.checked || {};
         d.bought = d.nextPlan.bought || {};
       } else {
@@ -2103,6 +2340,8 @@ const JOURNAL_SKIP_ACTS = new Set([
   'fixed-add', 'fixed-remove', 'fixed-preset', // diet items are health habits, and not in the server act vocabulary
   'supp-add', 'supp-remove', 'supp-preset', 'supp-toggle', 'food-add', 'food-n', 'meal-photo-remove', 'meallog-later', // health logging
   'add-day', 'pick-day', 'onhand-del', 'onhand-clear', 'onhand-pick', // not in the server act vocabulary yet
+  'wiz-open', 'wiz-edit', 'wiz-close', 'wiz-n', 'wiz-step', 'wiz-start', 'wiz-count', 'wiz-surprise', 'wiz-fill', 'wiz-clear', // not in the server act vocabulary yet
+  'wiz-search', 'wiz-filter', 'wiz-choose', 'wiz-lock', 'wiz-shop', 'wiz-prep',
   'plan-next', 'next-shuffle', 'next-swap', 'next-shop', 'next-unfinalize', 'gweek', 'week-log-day', 'cal-day', 'start-this-week',
   'goal-answer', 'goal-wrong', 'goal-pick', 'goal-skip',
   'tab', // tab switches are recorded as tab events by setTab, not as acts
@@ -2185,6 +2424,7 @@ document.addEventListener('input', (e) => {
     renderXResults(getState(), kind);
   }
   if (e.target.id === 'q') { ui.search = e.target.value; ui.showAll = false; renderRecipeList(getState()); }
+  if (e.target.id === 'wq' && ui.wizSearch) { ui.wizSearch.query = e.target.value; renderWizList(getState()); }
   if (e.target.id === 'sq' && ui.sheet) { ui.sheet.query = e.target.value; renderSheetList(getState()); }
   // Live label for portion sliders without re-rendering mid-drag.
   if (e.target.type === 'range') {
@@ -2213,7 +2453,7 @@ document.addEventListener('submit', (e) => {
   }
 });
 
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (ui.sheet || ui.noteSlot != null) actions['close-sheet'](); else if (cb.sheet) actions['cb-close'](); } });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (ui.sheet || ui.wizSearch || ui.noteSlot != null) actions['close-sheet'](); else if (cb.sheet) actions['cb-close'](); } });
 window.addEventListener('cb-toast', (e) => toast(e.detail));
 
 // ---------- Boot ----------

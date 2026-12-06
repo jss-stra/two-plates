@@ -76,6 +76,16 @@ Without this step, each phone keeps its own plan. With it, a shuffle, swap or ti
 
 Privacy note: the anon key is designed to be public, and the policy above lets anyone who has both the key and your project URL read or write the table. The only thing stored there is your meal plan and settings, so this is a reasonable trade-off for a personal app. Don't put the key in the code or the repository; enter it in the app on each phone.
 
+## Plan next week in three steps
+
+On the Week tab, **Plan next week → Start**:
+
+1. **How many meals?** Pick 1-7 with − / + or the quick numbers.
+2. **Pick your food.** Each meal gets **Surprise me** (a random dish that fits your settings, keeping your chicken/veg balance) or **Search** (any dish, cuisine or ingredient, plus your own dishes). **Surprise me for the rest** fills every empty spot. Swap or clear any pick.
+3. **Lock menu.** The dishes go on days of next week, locked, and the grocery list and prep plan are built from exactly these. **Change the menu** reopens step 2.
+
+Each meal is that day's dinner and the next day's lunch. The number you pick becomes the week's dish count, so the app doesn't top it back up to 7.
+
 ## Changing the numbers
 
 - **Targets, shake/breakfast/snacks, portion sizes:** Settings → People. A portion of 1.25× means 1.25 standard servings per meal.
