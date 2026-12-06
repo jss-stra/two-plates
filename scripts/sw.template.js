@@ -3,22 +3,34 @@
 // A stale/mixed/failed deploy rejects installation and keeps the old worker.
 const CACHE = __CACHE__;
 const ASSETS = __ASSETS__;
+// Downloads run 12 at a time: one by one, the ~400 files took long enough on
+// a phone that iOS suspended the app before the update finished, and the old
+// version stayed on screen open after open.
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
     try {
-      for (const [path, expected] of ASSETS) {
-        const canonical = new URL(path, self.registration.scope);
-        const versioned = new URL(canonical);
-        versioned.searchParams.set('v', CACHE);
-        const response = await fetch(versioned, { cache: 'no-store' });
-        if (!response.ok) throw new Error(`Asset unavailable: ${path}`);
-        const bytes = await response.clone().arrayBuffer();
-        const digest = await crypto.subtle.digest('SHA-256', bytes);
-        const actual = Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2, '0')).join('');
-        if (actual !== expected) throw new Error(`Asset mismatch: ${path}`);
-        await cache.put(canonical, response);
-      }
+      const fetched = [];
+      let next = 0;
+      const worker = async () => {
+        while (next < ASSETS.length) {
+          const [path, expected] = ASSETS[next++];
+          const canonical = new URL(path, self.registration.scope);
+          const versioned = new URL(canonical);
+          versioned.searchParams.set('v', CACHE);
+          const response = await fetch(versioned, { cache: 'no-store' });
+          if (!response.ok) throw new Error(`Asset unavailable: ${path}`);
+          const bytes = await response.clone().arrayBuffer();
+          const digest = await crypto.subtle.digest('SHA-256', bytes);
+          const actual = Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2, '0')).join('');
+          if (actual !== expected) throw new Error(`Asset mismatch: ${path}`);
+          fetched.push([canonical, response]);
+        }
+      };
+      await Promise.all(Array.from({ length: 12 }, worker));
+      // Nothing is cached until every file checked out, so a failed update
+      // never leaves a half-new app.
+      for (const [canonical, response] of fetched) await cache.put(canonical, response);
       await self.skipWaiting();
     } catch (error) {
       await caches.delete(CACHE);
