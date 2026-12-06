@@ -605,3 +605,99 @@ export function dinnerOn(state, iso, { lockedOnly = false } = {}) {
   }
   return null;
 }
+
+// ---------- Dish search for "Pick your food" ----------
+// Forgiving on purpose: case, accents, "&"/"and", punctuation, word order,
+// plurals and one or two typos ("burji", "chiken", "sandwhich") all still
+// find the dish. Dishes whose name matches come first; ones that only match
+// on cuisine or an ingredient come after.
+const norm = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+  .replace(/['’]/g, '').replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
+const STOP = new Set(['and', 'with', 'the', 'a', 'of', 'in']);
+export const searchWords = (q) => norm(q).split(' ').filter((w) => w && !STOP.has(w));
+
+function editDistance(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      best = Math.min(best, cur[j]);
+    }
+    if (best > max) return max + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+// How well one typed word matches a list of words: 3 exact/prefix, 2 inside a
+// word or plural, 1 typo, 0 no match.
+function wordScore(w, words, typos) {
+  let best = 0;
+  const max = !typos ? 0 : w.length >= 5 ? 2 : w.length >= 4 ? 1 : 0;
+  for (const x of words) {
+    if (x === w || x.startsWith(w)) return 3;
+    if (x.includes(w) || (w.length > 3 && w.endsWith('s') && x.startsWith(w.slice(0, -1)))) { best = Math.max(best, 2); continue; }
+    if (!max || x.length < 3) continue;
+    // Typo: close to the whole word, or to its start ("sandwhich" ~ "sandwiches").
+    for (let len = Math.max(3, w.length - max); len <= Math.min(x.length, w.length + max); len++) {
+      if (editDistance(w, x.slice(0, len), max) <= max) { best = Math.max(best, 1); break; }
+    }
+  }
+  return best;
+}
+
+// 0 = no match; higher = better. Every typed word must match somewhere.
+// typos: also accept near-misses in the dish name (used only when an exact
+// search finds nothing, so "pasta" doesn't pull in every dish with paste).
+export function dishMatchScore(r, words, ingredientNames = [], { typos = false } = {}) {
+  if (!words.length) return 1;
+  const nameWords = searchWords(r.name);
+  const other = searchWords([r.cuisine, r.group, ...ingredientNames, ...(r.customIngredients || [])].join(' '));
+  let total = 0;
+  let allInName = true;
+  for (const w of words) {
+    const n = wordScore(w, nameWords, typos);
+    const o = n ? 0 : wordScore(w, other, false);
+    if (!n && !o) return 0;
+    if (!n) allInName = false;
+    total += n ? n * 3 : o;
+  }
+  if (allInName) total += 20;
+  if (norm(r.name).startsWith(words.join(' '))) total += 10;
+  return total;
+}
+
+// Catalog dishes for a search, best first, as { r, note } where note says why
+// a dish needs a second look: hidden by you, or has an ingredient you excluded
+// (those can't be picked here). `taken` ids are left out.
+export function searchDishes(state, query, { kind = null, taken = [] } = {}) {
+  const words = searchWords(query);
+  const ofKind = kind ? kindFilter(kind, state.rules) : () => true;
+  const skip = new Set(taken);
+  const run = (typos) => {
+    const out = [];
+    for (const r of RECIPES) {
+      const m = dishMatchScore(r, words, (r.items || []).map((it) => INGREDIENTS[it.id]?.name), { typos });
+      if (!m) continue;
+      // Matches already picked (or of the other kind) still count as "found"
+      // below, so typing a picked dish doesn't fall back to loose matches.
+      if (skip.has(r.id) || !ofKind(r)) { out.found = true; continue; }
+      const excluded = hasExclusions(r, state.exclusions);
+      const hidden = state.hidden.includes(r.id);
+      out.push({ r, m, rank: score(state, r, []), note: excluded ? 'excluded' : hidden ? 'hidden' : null });
+    }
+    return out;
+  };
+  let out = run(false);
+  if (!out.length && !out.found && words.length) {
+    // Nothing exact: allow typos, keeping only the close calls.
+    out = run(true);
+    const best = Math.max(0, ...out.map((x) => x.m));
+    out = out.filter((x) => x.m >= best * 0.7);
+  }
+  out.sort((a, b) => (a.note === 'excluded') - (b.note === 'excluded') || b.m - a.m || b.rank - a.rank);
+  return out;
+}

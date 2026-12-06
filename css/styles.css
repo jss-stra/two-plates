@@ -690,3 +690,4 @@ label.btn.busy { opacity: .6; pointer-events: none; }
 .mcell.today { border-color: var(--accent); }
 .mcell.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
 .mmeal { display: grid; grid-template-columns: 64px 1fr; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+.pick.disabled { opacity: .55; cursor: default; }

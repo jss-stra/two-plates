@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { defaultState } from '../js/state.js';
 import { RECIPES, kindOf } from '../js/data.js';
-import { alternatives, surpriseDish, lockedSlots, mixOf, nextWeekStart, rollOverPastWeek, dinnerOn, WEEK_DAYS } from '../js/planner.js';
+import { alternatives, searchDishes, surpriseDish, lockedSlots, mixOf, nextWeekStart, rollOverPastWeek, dinnerOn, WEEK_DAYS } from '../js/planner.js';
 
 let n = 0;
 const t = (name, fn) => { try { fn(); n++; } catch (e) { console.error(`✗ ${name}`); throw e; } };
@@ -108,6 +108,25 @@ t('search matches every word in any order, plurals optional', () => {
   assert.ok(names('paneer bhurji').includes('Paneer Bhurji, Roti & Raita'));
   assert.deepEqual(names('bhurji paneer'), names('paneer bhurji'));
   assert.equal(names('paneer pizza unicorn').length, 0);
+});
+
+t('Pick-your-food search forgives typos and ranks name matches first', () => {
+  const s = defaultState();
+  const top = (q) => searchDishes(s, q)[0]?.r.name;
+  assert.equal(top('mexican chicken bowl'), 'Chicken Burrito Bowl');
+  assert.equal(top('paneer burji'), 'Paneer Bhurji, Roti & Raita');
+  assert.equal(top('pesto chiken sandwhich'), 'Grilled Chicken Pesto Sandwiches');
+  assert.equal(top('palak panir'), 'Palak Paneer');
+  assert.equal(top('channa masala'), 'Chana Masala & Jeera Rice');
+  assert.equal(top('BUTTER   chicken!'), 'Butter Chicken (lighter)');
+  assert.ok(searchDishes(s, 'pasta').length < 40, 'exact matches only when there are some');
+  assert.equal(searchDishes(s, 'zzzz qqqq').length, 0);
+  // A dish you hid still turns up when you search for it, marked.
+  const id = searchDishes(s, 'rajma')[0].r.id;
+  s.hidden.push(id);
+  assert.equal(searchDishes(s, 'rajma')[0].note, 'hidden');
+  // Taken dishes are left out.
+  assert.equal(searchDishes(s, 'rajma', { taken: [id] }).length, 0);
 });
 
 console.log(`plan-flow: ${n} passed`);

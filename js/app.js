@@ -2,7 +2,7 @@ import { renderPrep, setupPrepEvents } from './prep.js';
 import { renderExtrasCard, renderPartiesCard, setupGroceryEvents } from './grocery-ui.js';
 import { RECIPES, RECIPE_BY_ID, GROUPS, INGREDIENTS, DIET_LABEL, PROTEIN_LABEL, youtubeUrl, isVeg, kindOf, DATA_ERRORS, exclusionHits, ALLERGEN_CATS, DISPLAY_GROUPS, displayKind } from './data.js';
 import { getState, update, onChange, defaultState, replaceState } from './state.js';
-import { generateSlots, slotKind, planRecipes, alternatives, randomSwap, removeSlot, mealFor, perMealGoal, dailyEstimate, weekStart, ratingOf, targetDishes, localISO, weekRelation, weekRangeLabel, arrangeDays, rollOverPastWeek, currentWeekStart, plannedOnDay, nextWeekStart, isShopWindow, asNextWeek, planNextWeek, ensureNextPlan, swapNextDay, surpriseDish, lockedSlots, mixOf, dinnerOn, WEEK_DAYS, dayISO, isWeekendISO, weekendMisses, cookFrom } from './planner.js';
+import { generateSlots, slotKind, planRecipes, alternatives, randomSwap, removeSlot, mealFor, perMealGoal, dailyEstimate, weekStart, ratingOf, targetDishes, localISO, weekRelation, weekRangeLabel, arrangeDays, rollOverPastWeek, currentWeekStart, plannedOnDay, nextWeekStart, isShopWindow, asNextWeek, planNextWeek, ensureNextPlan, swapNextDay, surpriseDish, lockedSlots, mixOf, dinnerOn, searchDishes, searchWords, dishMatchScore, WEEK_DAYS, dayISO, isWeekendISO, weekendMisses, cookFrom } from './planner.js';
 import { renderLog, shiftDay, shiftMonth, applyQuickMeal, plannedValue } from './log.js';
 import { buildGrocery, weeklyNoteText, scaleFactor, formatQty, qtyText } from './grocery.js';
 import { exportExcel } from './export.js';
@@ -398,6 +398,29 @@ function renderWizSheet(el, s) {
   const ws = ui.wizSearch;
   el.hidden = false;
   document.body.classList.add('sheet-open');
+  if (ws.form) {
+    const f = ws.form;
+    el.innerHTML = `<div class="backdrop" data-act="close-sheet"></div>
+    <div class="sheet" role="dialog" aria-label="Add your own dish">
+      <header><div><div class="fine">Food ${ws.i + 1}</div><h2>Add your own dish</h2></div>
+        <button class="act icon-only" data-act="close-sheet" aria-label="Close">${icon('x')}</button></header>
+      <div class="sheet-body">
+        <label class="field"><span>Dish name</span><input id="wn" type="text" value="${esc(f.name)}" autocomplete="off"></label>
+        <div class="chips" role="group" aria-label="Veg or non-veg">
+          ${[['veg', 'Veg'], ['nonveg', 'Non-veg'], ['unknown', 'Not sure']].map(([v, l]) => `<button class="chip ${f.diet === v ? 'on' : ''}" data-act="wiz-diet" data-v="${v}">${l}</button>`).join('')}
+        </div>
+        <label class="field"><span>Ingredients <span class="fine">- optional, one per line. They go on the grocery list exactly as you write them.</span></span>
+          <textarea id="wing" rows="4" placeholder="chicken thighs 500g
+pesto
+sourdough"></textarea></label>
+        <p class="fine">Saved for next time. The app can't work out its protein or check it against allergies.</p>
+        <button class="btn primary wide" data-act="wiz-own-save">Add to food ${ws.i + 1}</button>
+        <button class="link" data-act="wiz-own-back">‹ Back to search</button>
+      </div>
+    </div>`;
+    if (f.ingredients) $('#wing').value = f.ingredients;
+    return;
+  }
   el.innerHTML = `<div class="backdrop" data-act="close-sheet"></div>
   <div class="sheet" role="dialog" aria-label="Choose food ${ws.i + 1}">
     <header><div><div class="fine">Food ${ws.i + 1}</div><h2>Search your recipes</h2></div>
@@ -412,19 +435,30 @@ function renderWizSheet(el, s) {
 function renderWizList(s) {
   const el = $('#wiz-list');
   const ws = ui.wizSearch;
-  if (!el || !ws || !ui.wiz) return;
+  if (!el || !ws || !ui.wiz || ws.form) return;
   const taken = ui.wiz.ids.filter(Boolean);
-  const shadow = { ...s, plan: { ...s.plan, slots: taken.map((id) => ({ id })) } };
   const kind = ws.filter === 'veg' || ws.filter === 'chicken' ? ws.filter : null;
-  const list = alternatives(shadow, -1, { kind, query: ws.query }).slice(0, 60);
   const q = ws.query.trim();
-  const cust = kind ? [] : customDishList(s).filter((r) => customMatches(r, q) && !taken.includes(r.id));
-  const row = (r) => `<button class="pick" data-act="wiz-choose" data-id="${r.id}">
-      <span class="rname">${dietDot(r)} ${esc(r.name)}</span>
-      <span class="badges">${ratingBadge(s, r)}</span>
-      <span class="meta">${r.custom ? 'Your dish · nutrition unknown' : dishMeta(r)}</span></button>`;
-  el.innerHTML = (list.map(row).join('') || '<p class="empty">Nothing by that name. Try another word.</p>')
-    + (cust.length ? `<div class="fine count">Your dishes</div>${cust.map(row).join('')}` : '');
+  const words = searchWords(q);
+  const found = searchDishes(s, q, { kind, taken });
+  const wantDiet = kind === 'veg' ? 'veg' : kind === 'chicken' ? 'nonveg' : null;
+  const cust = customDishList(s)
+    .filter((r) => !taken.includes(r.id) && (!wantDiet || r.diet === wantDiet) && dishMatchScore(r, words, [], { typos: true }));
+  const row = (r, note) => note === 'excluded'
+    ? `<div class="pick disabled"><span class="rname">${dietDot(r)} ${esc(r.name)}</span>
+        <span class="meta">Has an ingredient you excluded (allergies & dislikes in Settings)</span></div>`
+    : `<button class="pick" data-act="wiz-choose" data-id="${r.id}">
+        <span class="rname">${dietDot(r)} ${esc(r.name)}</span>
+        <span class="badges">${r.custom ? '' : ratingBadge(s, r)}</span>
+        <span class="meta">${r.custom ? 'Your dish' : dishMeta(r)}${note === 'hidden' ? ' · you hid this one' : ''}</span></button>`;
+  const exact = words.length && [...found.map((x) => x.r), ...cust].some((r) => searchWords(r.name).join(' ') === words.join(' '));
+  const addOwn = q && !exact ? `<button class="pick custom-create" data-act="wiz-own">
+      <span class="rname">${icon('plus')} Add “${esc(q)}” as your own dish</span>
+      <span class="meta">Not what you meant? Add it, and it's saved for next time</span></button>` : '';
+  const results = [...cust.map((r) => row(r)), ...found.slice(0, 50).map((x) => row(x.r, x.note))].join('');
+  el.innerHTML = results
+    ? `${results}${addOwn}`
+    : `<p class="empty">“${esc(q)}” isn't in your recipes yet.</p>${addOwn}`;
 }
 
 // ---------- Simple mode: Plan, Groceries, Month ----------
@@ -2035,6 +2069,21 @@ const actions = {
   'wiz-search': (el) => { ui.wizSearch = { i: Number(el.dataset.i), query: '', filter: 'any' }; renderSheet(getState()); $('#wq')?.focus(); },
   'wiz-filter': (el) => { ui.wizSearch.filter = el.dataset.v; renderSheet(getState()); },
   'wiz-choose': (el) => { ui.wiz.ids[ui.wizSearch.i] = el.dataset.id; ui.wizSearch = null; render(); },
+  'wiz-own': () => { const ws = ui.wizSearch; if (!ws) return; ws.form = { name: ws.query.trim(), diet: ws.filter === 'veg' ? 'veg' : ws.filter === 'chicken' ? 'nonveg' : 'unknown', ingredients: '' }; renderSheet(getState()); },
+  'wiz-diet': (el) => { const f = ui.wizSearch?.form; if (!f) return; f.name = $('#wn')?.value ?? f.name; f.ingredients = $('#wing')?.value ?? f.ingredients; f.diet = el.dataset.v; renderSheet(getState()); },
+  'wiz-own-back': () => { if (ui.wizSearch) { ui.wizSearch.form = null; renderSheet(getState()); $('#wq')?.focus(); } },
+  'wiz-own-save': () => {
+    const ws = ui.wizSearch;
+    if (!ws?.form || !ui.wiz) return;
+    const name = $('#wn')?.value.trim();
+    if (!name) { toast('Give the dish a name first'); $('#wn')?.focus(); return; }
+    const rec = makeCustomDish({ name, ingredients: parseIngredientLines($('#wing')?.value || ''), diet: ws.form.diet });
+    update((d) => { d.customDishes ||= {}; d.customDishes[rec.id] = { ...(d.customDishes[rec.id] || {}), ...rec }; });
+    ui.wiz.ids[ws.i] = rec.id;
+    ui.wizSearch = null;
+    render();
+    toast(`Added ${rec.name} - it's saved for next time`);
+  },
   'wiz-lock': () => wizLock(),
   'wiz-shop': () => { const t = wizTarget(getState()); ui.wiz = null; ui.gweek = t.target === 'next' ? 'next' : 'this'; ui.gsection = ''; setTab('groceries'); },
   'wiz-prep': () => {
@@ -2438,7 +2487,7 @@ const JOURNAL_SKIP_ACTS = new Set([
   'supp-add', 'supp-remove', 'supp-preset', 'supp-toggle', 'food-add', 'food-n', 'meal-photo-remove', 'meallog-later', // health logging
   'add-day', 'pick-day', 'onhand-del', 'onhand-clear', 'onhand-pick', // not in the server act vocabulary yet
   'wiz-open', 'wiz-edit', 'wiz-close', 'wiz-n', 'wiz-step', 'wiz-start', 'wiz-count', 'wiz-surprise', 'wiz-fill', 'wiz-clear', // not in the server act vocabulary yet
-  'month-day', 'wiz-search', 'wiz-filter', 'wiz-choose', 'wiz-lock', 'wiz-shop', 'wiz-prep',
+  'month-day', 'wiz-own', 'wiz-diet', 'wiz-own-back', 'wiz-own-save', 'wiz-search', 'wiz-filter', 'wiz-choose', 'wiz-lock', 'wiz-shop', 'wiz-prep',
   'plan-next', 'next-shuffle', 'next-swap', 'next-shop', 'next-unfinalize', 'gweek', 'week-log-day', 'cal-day', 'start-this-week',
   'goal-answer', 'goal-wrong', 'goal-pick', 'goal-skip',
   'tab', // tab switches are recorded as tab events by setTab, not as acts
