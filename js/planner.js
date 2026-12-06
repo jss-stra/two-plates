@@ -157,12 +157,18 @@ export function removeSlot(state, index) {
 export function alternatives(state, index, { kind = null, group = null, query = '' } = {}) {
   const others = planRecipes(state).filter((_, i) => i !== index);
   const taken = new Set(state.plan.slots.map((s) => s.id));
-  const q = query.trim().toLowerCase();
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const ofKind = kind ? kindFilter(kind, state.rules) : () => true;
-  // Matches name, cuisine or any listed ingredient - same reach as the
-  // Recipes tab search, so "paneer" finds Saag Paneer too.
-  const matches = (r) => !q || r.name.toLowerCase().includes(q) || (r.cuisine || '').toLowerCase().includes(q)
-    || (r.items || []).some((it) => INGREDIENTS[it.id]?.name.toLowerCase().includes(q));
+  // Every word must match the name, cuisine or a listed ingredient, in any
+  // order - so "paneer" finds Saag Paneer, and "mexican chicken bowl" finds
+  // Chicken Burrito Bowl. A trailing plural "s" is optional ("sandwich" and
+  // "sandwiches" both match).
+  const matches = (r) => {
+    if (!words.length) return true;
+    const hay = [r.name, r.cuisine, r.group, ...(r.items || []).map((it) => INGREDIENTS[it.id]?.name)]
+      .filter(Boolean).join(' ').toLowerCase();
+    return words.every((w) => hay.includes(w) || (w.length > 3 && w.endsWith('s') && hay.includes(w.slice(0, -1))));
+  };
   const ranked = RECIPES
     .filter((r) => !taken.has(r.id) && !state.hidden.includes(r.id) && !hasExclusions(r, state.exclusions) && ofKind(r)
       && (!group || r.group === group)

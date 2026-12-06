@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { defaultState } from '../js/state.js';
 import { RECIPES, kindOf } from '../js/data.js';
-import { surpriseDish, lockedSlots, mixOf, nextWeekStart, rollOverPastWeek, dinnerOn, WEEK_DAYS } from '../js/planner.js';
+import { alternatives, surpriseDish, lockedSlots, mixOf, nextWeekStart, rollOverPastWeek, dinnerOn, WEEK_DAYS } from '../js/planner.js';
 
 let n = 0;
 const t = (name, fn) => { try { fn(); n++; } catch (e) { console.error(`✗ ${name}`); throw e; } };
@@ -98,6 +98,16 @@ t('finishing a week keeps which day each dish was on', () => {
   const h = s.history.at(-1);
   assert.deepEqual(h.days, [3, 5]);
   assert.equal(dinnerOn(s, '2026-11-26'), a);
+});
+
+t('search matches every word in any order, plurals optional', () => {
+  const s = defaultState(); s.plan.slots = [];
+  const names = (q) => alternatives(s, -1, { query: q }).map((r) => r.name);
+  assert.ok(names('mexican chicken bowl').includes('Chicken Burrito Bowl'));
+  assert.ok(names('pesto chicken sandwich').includes('Grilled Chicken Pesto Sandwiches'));
+  assert.ok(names('paneer bhurji').includes('Paneer Bhurji, Roti & Raita'));
+  assert.deepEqual(names('bhurji paneer'), names('paneer bhurji'));
+  assert.equal(names('paneer pizza unicorn').length, 0);
 });
 
 console.log(`plan-flow: ${n} passed`);
