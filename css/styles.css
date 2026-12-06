@@ -666,3 +666,27 @@ label.btn.busy { opacity: .6; pointer-events: none; }
 .wiz-day { width: 52px; flex: none; font-size: .8rem; color: var(--muted); font-weight: 600; }
 .wiz-row-name { flex: 1; min-width: 0; font-weight: 600; }
 .wiz-change { align-self: center; font-size: .95rem; }
+
+/* ---------- Month tab ---------- */
+.month-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+.month-head h2 { margin: 0; }
+.month-stat { text-align: right; display: flex; flex-direction: column; }
+.month-stat b { font-size: 1.5rem; line-height: 1.1; }
+.month-stat span { font-size: .75rem; color: var(--muted); }
+.mrow { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+.mrow.past { opacity: .6; }
+.mrow.today { font-weight: 600; }
+.mday { width: 56px; flex: none; font-size: .8rem; color: var(--muted); font-weight: 600; }
+.mname { flex: 1; min-width: 0; }
+.mgrid-head, .mgrid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.mgrid-head { margin: 8px 0 4px; }
+.mgrid-head span { text-align: center; font-size: .72rem; color: var(--muted); font-weight: 600; }
+.mcell { aspect-ratio: 1; border-radius: 10px; border: 1px solid transparent; background: var(--soft); color: var(--muted); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font: inherit; font-size: .85rem; cursor: pointer; padding: 0; }
+.mcell.blank { background: none; }
+.mcell.has { background: var(--card); border-color: var(--line); color: var(--ink); font-weight: 600; }
+.mcell i { width: 6px; height: 6px; border-radius: 50%; background: var(--nonveg); }
+.mcell i.diet-veg { background: var(--veg); }
+.mcell i.diet-egg { background: var(--egg); }
+.mcell.today { border-color: var(--accent); }
+.mcell.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.mmeal { display: grid; grid-template-columns: 64px 1fr; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }

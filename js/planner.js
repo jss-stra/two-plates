@@ -448,7 +448,7 @@ export function rollOverPastWeek(state, now = new Date()) {
   if (!state.plan.weekOf || weekRelation(state.plan.weekOf, startDay, now) !== 'past') return false;
   state.history = [...(state.history || []), {
     weekOf: state.plan.weekOf, finalizedAt: state.plan.finalizedAt || null,
-    ids: state.plan.slots.map((x) => x.id), cooked: state.plan.cooked || {}, bought: state.bought, autoClosed: true,
+    ids: state.plan.slots.map((x) => x.id), days: state.plan.slots.map((x) => x.day ?? null), cooked: state.plan.cooked || {}, bought: state.bought, autoClosed: true,
   }].slice(-26);
   const weekOf = currentWeekStart(startDay, now);
   const next = state.nextPlan;
@@ -579,4 +579,23 @@ export function mixOf(state, slots) {
     if (k === 'veg') mix.vegDishes++;
   }
   return mix;
+}
+
+// The dish planned for dinner on a date: from this week's plan, next week's
+// menu, or a saved week (weeks saved before days were kept have no days, so
+// their dishes can't be placed). lockedOnly skips menus that weren't locked
+// (finalized) - ones the app suggested on its own.
+export function dinnerOn(state, iso, { lockedOnly = false } = {}) {
+  const at = new Date(`${iso}T12:00:00`);
+  const weeks = [state.plan, state.nextPlan, ...[...(state.history || [])].reverse()];
+  for (const w of weeks) {
+    if (!w?.weekOf) continue;
+    const idx = Math.round((at - new Date(`${w.weekOf}T12:00:00`)) / 86400000);
+    if (idx < 0 || idx >= WEEK_DAYS) continue;
+    if (lockedOnly && !w.finalizedAt) return null;
+    if (w.slots) return w.slots.find((x) => x.day === idx)?.id || null;
+    const j = (w.days || []).indexOf(idx);
+    return j >= 0 ? w.ids[j] || null : null;
+  }
+  return null;
 }

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { defaultState } from '../js/state.js';
 import { RECIPES, kindOf } from '../js/data.js';
-import { surpriseDish, lockedSlots, mixOf, nextWeekStart, rollOverPastWeek, WEEK_DAYS } from '../js/planner.js';
+import { surpriseDish, lockedSlots, mixOf, nextWeekStart, rollOverPastWeek, dinnerOn, WEEK_DAYS } from '../js/planner.js';
 
 let n = 0;
 const t = (name, fn) => { try { fn(); n++; } catch (e) { console.error(`✗ ${name}`); throw e; } };
@@ -73,6 +73,31 @@ t('a locked 5-meal next week stays 5 meals when that week starts', () => {
   assert.equal(s.plan.weekOf, weekOf);
   assert.equal(s.plan.slots.length, 5);
   assert.equal(s.rules.chickenDishes + s.rules.vegDishes, 5, 'targets follow the chosen menu');
+});
+
+t('Month finds the dinner for a date in the plan, next week or a saved week', () => {
+  const s = defaultState();
+  const [a, b, c] = RECIPES.slice(0, 3).map((r) => r.id);
+  s.plan = { weekOf: '2026-11-30', slots: [{ id: a, day: 2 }], finalizedAt: 1 };
+  s.nextPlan = { weekOf: '2026-12-07', slots: [{ id: b, day: 0 }], finalizedAt: 0 };
+  s.history = [{ weekOf: '2026-11-23', ids: [c, a], days: [6, 1], finalizedAt: 1 }, { weekOf: '2026-11-16', ids: [c], finalizedAt: 1 }];
+  assert.equal(dinnerOn(s, '2026-12-02'), a);
+  assert.equal(dinnerOn(s, '2026-12-03'), null);
+  assert.equal(dinnerOn(s, '2026-12-07'), b);
+  assert.equal(dinnerOn(s, '2026-12-07', { lockedOnly: true }), null, 'unlocked suggestion hidden');
+  assert.equal(dinnerOn(s, '2026-11-29'), c);
+  assert.equal(dinnerOn(s, '2026-11-24'), a);
+  assert.equal(dinnerOn(s, '2026-11-16'), null, 'old saved week without days');
+});
+
+t('finishing a week keeps which day each dish was on', () => {
+  const s = defaultState();
+  const [a, b] = RECIPES.slice(0, 2).map((r) => r.id);
+  s.plan = { weekOf: '2026-11-23', slots: [{ id: a, day: 3 }, { id: b, day: 5 }], finalizedAt: 1, cooked: {} };
+  rollOverPastWeek(s, new Date('2026-12-02T10:00:00'));
+  const h = s.history.at(-1);
+  assert.deepEqual(h.days, [3, 5]);
+  assert.equal(dinnerOn(s, '2026-11-26'), a);
 });
 
 console.log(`plan-flow: ${n} passed`);
