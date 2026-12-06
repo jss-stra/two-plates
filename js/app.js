@@ -2698,4 +2698,14 @@ pushStatus().then((st) => { const changed = ui.pushStatus !== st; ui.pushStatus 
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => reg.update()).catch(() => {});
+  // A new version taking over (it installs in the background) reloads the app
+  // once, so the update shows now rather than on the next open. Not on the very
+  // first install, when there was no older version on screen.
+  const hadWorker = !!navigator.serviceWorker.controller;
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadWorker || reloading) return;
+    reloading = true;
+    location.reload();
+  });
 }
