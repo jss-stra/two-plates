@@ -44,6 +44,6 @@ export function setupPrepEvents(view,render,getState){
  if(el.dataset.prepView){view[el.dataset.prepView]=el.dataset.prepView==='prepBudget'?Number(el.value):el.value;render();}
  if(el.dataset.prepDate)update(d=>{d.prep.dates[el.dataset.prepDate]=el.value;});
  if(el.dataset.prepMinutes){const n=Number(el.value);if(n>0&&n<=180)update(d=>{d.prep.minutes[el.dataset.prepMinutes]=n;});}
- if(el.dataset.prepDone)update(d=>{const day=view.prepDay||localISO();d.prep.done[`${day}:${d.plan.weekOf}:${d.plan.slots.map(x=>x.id).join(',')}:${el.dataset.prepDone}`]=el.checked;});
+ if(el.dataset.prepDone)update(d=>{const day=view.prepDay||localISO();const p=view.prepWeek==='next'&&d.nextPlan?d.nextPlan:d.plan;d.prep.done[`${day}:${p.weekOf}:${p.slots.map(x=>x.id).join(',')}:${el.dataset.prepDone}`]=el.checked;});
  });
 }
