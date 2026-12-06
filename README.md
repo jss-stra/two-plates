@@ -76,6 +76,10 @@ Without this step, each phone keeps its own plan. With it, a shuffle, swap or ti
 
 Privacy note: the anon key is designed to be public, and the policy above lets anyone who has both the key and your project URL read or write the table. The only thing stored there is your meal plan and settings, so this is a reasonable trade-off for a personal app. Don't put the key in the code or the repository; enter it in the app on each phone.
 
+## Simple mode (for now)
+
+The app currently shows three tabs: **Plan** (below), **Groceries** (the saved list for the locked menu) and **Month** (this week day by day, and a calendar of locked dinners). Everything else - Home, Week, Today logging, Recipes - is still in the code and keeps syncing, just hidden. To bring it all back, set `SIMPLE = false` in `js/app.js` and rebuild `sw.js`.
+
 ## Plan next week in three steps
 
 On the Week tab, **Plan next week → Start**:
